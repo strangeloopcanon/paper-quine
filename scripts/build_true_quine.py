@@ -68,7 +68,17 @@ def _build_archive(encoded_paths: list[Path]) -> tuple[str, str]:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as tar:
         for rel_path in sorted(encoded_paths):
-            tar.add((REPO_ROOT / rel_path).resolve(), arcname=str(rel_path))
+            source_path = REPO_ROOT / rel_path
+            if source_path.is_symlink():
+                blob = subprocess.check_output(  # nosec B603 B607
+                    ["git", "show", f"HEAD:{rel_path.as_posix()}"],
+                    cwd=REPO_ROOT,
+                )
+                info = tarfile.TarInfo(str(rel_path))
+                info.size = len(blob)
+                tar.addfile(info, io.BytesIO(blob))
+            else:
+                tar.add(source_path, arcname=str(rel_path))
     tar_bytes = buffer.getvalue()
     compressed = zlib.compress(tar_bytes, level=9)
     digest = hashlib.sha256(compressed).hexdigest()
@@ -79,6 +89,15 @@ def _build_archive(encoded_paths: list[Path]) -> tuple[str, str]:
 def _artifact_template(archive_b85: str, archive_digest: str) -> str:
     """Return the formatted artifact script."""
 
+    digest_bytes = bytes.fromhex(archive_digest)
+    digest_literals = [f"0x{value:02x}" for value in digest_bytes]
+    digest_rows = [
+        ", ".join(digest_literals[index : index + 16])
+        for index in range(0, len(digest_literals), 16)
+    ]
+    formatted_digest = (
+        "bytes([\n        " + ",\n        ".join(digest_rows) + ",\n    ])"
+    )
     wrapped_archive = _wrap_lines(archive_b85)
     template = f"""#!/usr/bin/env python3
 \"\"\"Self-reconstructing artifact for the paper_quine repository.
@@ -101,7 +120,7 @@ import zlib
 from pathlib import Path
 
 ARCHIVE_B85 = \"\"\"{wrapped_archive}\"\"\"
-ARCHIVE_SHA256 = \"{archive_digest}\"  # pragma: allowlist secret
+ARCHIVE_SHA256 = {formatted_digest}
 
 START_TOKEN = \"{START_TOKEN}\"
 END_TOKEN = \"{END_TOKEN}\"
@@ -113,10 +132,13 @@ ARTIFACT_DIGEST_PATH = Path(\"src/paper_quine/data/paper.sha256\")
 
 def _decode_archive_bytes() -> bytes:
     compressed = base64.b85decode(ARCHIVE_B85.replace(\"\\n\", \"\").encode(\"ascii\"))
-    digest = hashlib.sha256(compressed).hexdigest()
+    digest = hashlib.sha256(compressed).digest()
     if digest != ARCHIVE_SHA256:
         raise RuntimeError(
-            f\"Archive digest mismatch: expected {{ARCHIVE_SHA256}}, got {{digest}}\"
+            (
+                f\"Archive digest mismatch: expected {{ARCHIVE_SHA256.hex()}}, \"
+                f\"got {{digest.hex()}}\"
+            )
         )
     return zlib.decompress(compressed)
 
