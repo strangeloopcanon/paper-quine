@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -34,6 +36,35 @@ def test_llm_live_runner(tmp_path: Path) -> None:
     exit_code = run_llm_live(output_path)
     assert exit_code == 0
     assert output_path.read_bytes() == REFERENCE_LATEX.read_bytes()
+
+
+def test_artifact_rebuilds_tracked_files(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    output_root = tmp_path / "rebuild"
+    artifact_script = repo_root / "src/paper_quine/paper.tex"
+
+    subprocess.run(
+        [sys.executable, "-B", str(artifact_script), "--output", str(output_root)],
+        check=True,
+        cwd=repo_root,
+    )
+
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=repo_root)
+    for raw_path in tracked.split(b"\x00"):
+        if not raw_path:
+            continue
+        rel_path = raw_path.decode("utf-8")
+        expected_path = repo_root / rel_path
+        if expected_path.is_symlink():
+            expected = subprocess.check_output(
+                ["git", "show", f"HEAD:{rel_path}"],
+                cwd=repo_root,
+            )
+        else:
+            expected = expected_path.read_bytes()
+        actual_path = output_root / rel_path
+        assert actual_path.is_file(), rel_path
+        assert actual_path.read_bytes() == expected
 
 
 def test_model_reports_digest() -> None:
