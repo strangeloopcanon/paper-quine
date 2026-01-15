@@ -19,10 +19,13 @@ repos:
     rev: 1.7.9
     hooks:
       - id: bandit
+        args: ["-q", "-r", "src"]
+        pass_filenames: false
   - repo: local
     hooks:
       - id: commitizen
         name: Commitizen Conventional Commit Check
         entry: cz check --allow-abort --commit-msg-file
-        language: system
+        language: python
+        additional_dependencies: ["commitizen==3.28.0"]
         stages: [commit-msg]

@@ -7,7 +7,7 @@ PY := $(VENV)/bin/python
 
 setup:
 	@test -d $(VENV) || $(PYTHON) -m venv $(VENV)
-	@$(PIP) install --upgrade pip
+	@$(PIP) install --upgrade pip setuptools wheel
 	@$(PIP) install -e ".[dev]"
 	@if [ -d .git ]; then \
 		$(VENV)/bin/pre-commit install --hook-type pre-commit --hook-type commit-msg; \
@@ -20,7 +20,11 @@ check:
 	@$(VENV)/bin/ruff check src tests
 	@$(VENV)/bin/mypy src
 	@$(VENV)/bin/bandit -q -r src
-	@$(VENV)/bin/detect-secrets scan --baseline .secrets.baseline
+	@if [ -d .git ]; then \
+		git ls-files -z | xargs -0 $(VENV)/bin/detect-secrets-hook --baseline .secrets.baseline; \
+	else \
+		echo "Skipping detect-secrets because .git directory is missing."; \
+	fi
 
 test:
 	@$(VENV)/bin/pytest
